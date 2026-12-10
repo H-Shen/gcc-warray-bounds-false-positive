@@ -7,26 +7,45 @@ on:
 
 jobs:
   reproduce:
-    name: GCC 13.3.0 reproducer
+    name: GCC ${{ matrix.gcc }} reproducer
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        gcc: ["13.3.0", "13.5.0", "14.2.0", "14.4.0", "15.3.0", "16.2.0"]
+    env:
+      GCC_IMAGE: gcc:${{ matrix.gcc }}
+      GCC_VERSION: ${{ matrix.gcc }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Show GCC version
-        run: docker run --rm gcc:13.3.0 g++ --version
+      - name: Pull GCC image and verify version
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull --platform linux/amd64 "$GCC_IMAGE"
+          version=$(docker run --rm --platform linux/amd64 "$GCC_IMAGE" g++ -dumpfullversion)
+          echo "GCC version: $version"
+          if [[ "$version" != "$GCC_VERSION" ]]; then
+            echo "::error::Unexpected GCC version: $version"
+            exit 1
+          fi
 
       - name: Verify expected false positive
         shell: bash
         run: |
-          set -uo pipefail
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
 
-          set +e
-          docker run --rm \
-            -v "$PWD:/src" \
+          status=0
+          docker run --rm --platform linux/amd64 \
+            -e LC_ALL=C \
+            -v "$PWD:/src:ro" \
             -w /src \
-            gcc:13.3.0 \
+            "$GCC_IMAGE" \
             g++ \
               -std=c++23 \
               -O2 \
@@ -35,25 +54,28 @@ jobs:
               -Werror \
               -c test.cpp \
               -o /tmp/test.o \
-              > gcc.log 2>&1
-          status=$?
-          set -e
+              > "$log" 2>&1 || status=$?
 
-          cat gcc.log
+          cat "$log"
 
           if [[ $status -eq 0 ]]; then
-            echo "::error::Expected GCC 13.3.0 to reproduce the -Warray-bounds false positive, but compilation succeeded."
+            echo "::error::GCC $GCC_VERSION no longer reproduces the expected false positive; investigate."
             exit 1
           fi
 
-          if ! grep -Fq "[-Werror=array-bounds=]" gcc.log; then
-            echo "::error::Compilation failed, but not because of the expected -Warray-bounds diagnostic."
+          if [[ $status -ne 1 ]]; then
+            echo "::error::Unexpected compilation or Docker exit status: $status"
             exit 1
           fi
 
-          if ! grep -Eq "array subscript [0-9]+ is outside array bounds" gcc.log; then
-            echo "::error::Expected GCC array-bounds diagnostic text was not found."
+          if ! grep -Eq "test\.cpp:[0-9]+:[0-9]+: error: array subscript 3 is outside array bounds.*\[-Werror=array-bounds=\]" "$log"; then
+            echo "::error::Compilation failed, but the expected array-bounds diagnostic was not found."
             exit 1
           fi
 
-          echo "Confirmed: GCC 13.3.0 reproduced the expected -Warray-bounds false positive."
+          if ! grep -Fq "return values[index].first;" "$log"; then
+            echo "::error::The expected guarded access was not found in the diagnostic."
+            exit 1
+          fi
+
+          echo "Confirmed: GCC $GCC_VERSION reproduced the expected false positive."
