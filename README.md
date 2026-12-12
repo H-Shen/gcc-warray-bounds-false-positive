@@ -19,8 +19,7 @@ the bug; see [GCC 17 trunk](#gcc-17-trunk-masked-not-fixed).
 
 **Still reproducible in stable GCC releases as of 2026-12-11.**
 
-Both files were compiled unchanged with the official GCC Docker images
-targeting Linux x86-64 (`linux/amd64`) using
+Both files were compiled unchanged on Linux x86-64 using
 `-std=c++23 -O2 -Wall -Wextra -Werror -c`.
 
 | GCC version | `test.cpp` | `test_even.cpp` |
@@ -40,18 +39,9 @@ aarch64 Linux only.
 
 ## Reproduce
 
-With GCC installed:
-
 ```bash
 g++ -std=c++23 -O2 -Wall -Wextra -Werror -c test.cpp -o /tmp/test.o
 g++ -std=c++23 -O2 -Wall -Wextra -Werror -c test_even.cpp -o /tmp/test_even.o
-```
-
-Or use an official Docker image from the repository root (works on Apple
-Silicon with x86-64 emulation):
-
-```bash
-docker run --rm --platform linux/amd64 -v "$PWD:/src:ro" -w /src gcc:16.2.0 g++ -std=c++23 -O2 -Wall -Wextra -Werror -c test.cpp -o /tmp/test.o
 ```
 
 Observed diagnostics (GCC 13.3.0 to 16.2.0):
@@ -135,7 +125,7 @@ behaviour when a copy throws is unchanged.
 | `libstdc++-vector-range-init-gcc14.4-16.patch` | GCC 14.4.0, 15.3.0, 16.2.0 |
 | `libstdc++-vector-range-init-trunk.patch` | GCC source tree at `2af099d3d91` |
 
-To patch an installed GCC (the path shown is for the official Docker images):
+To patch an installed GCC (adjust the path to your installation):
 
 ```bash
 cd /usr/local/include/c++/16.2.0
@@ -145,8 +135,8 @@ patch -p3 < /path/to/patches/libstdc++-vector-range-init-gcc14.4-16.patch
 To patch a GCC source tree, run `git apply` (or `patch -p1`) from the
 top-level source directory.
 
-Verified on the six pinned releases (official images, `linux/amd64`) after
-patching the installed headers:
+Verified on the six pinned releases (Linux x86-64) after patching the
+installed headers:
 
 - `test.cpp` and `test_even.cpp` compile cleanly with
   `-O2 -Wall -Wextra -Werror`.
@@ -174,8 +164,7 @@ Limitations:
 - This is a workaround in the library. The underlying compiler issue
   ([PR 110620](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=110620)) is
   unchanged.
-- CI does not test the patches. Doing so would require building GCC or
-  modifying the images' headers, which the CI intentionally does not do.
+- CI does not test the patches.
 
 ## Continuous integration
 
@@ -191,8 +180,8 @@ started manually. A newer push cancels an in-progress run for the same ref,
 and each job times out after 10 minutes.
 
 A passing job means the bug is reproduced, not that the compiler is fixed.
-Successful compilation, unrelated compilation failures and Docker setup
-failures are reported as CI failures. If a pinned image no longer reproduces
+Successful compilation, unrelated compilation failures and setup failures
+are reported as CI failures. If a pinned version no longer reproduces
 the diagnostic, investigate and update the expected status based on evidence.
 When GCC 17 is released, `test.cpp` is expected to stop reproducing because
 of the libstdc++ change above; `test_even.cpp` is the case that tracks the
