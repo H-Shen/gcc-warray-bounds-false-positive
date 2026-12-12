@@ -2,13 +2,27 @@ name: Reproduce GCC -Warray-bounds false positive
 
 on:
   push:
+    branches: [main]
+    paths:
+      - "test.cpp"
+      - "test_even.cpp"
+      - ".github/workflows/ci.yml"
   pull_request:
+    paths:
+      - "test.cpp"
+      - "test_even.cpp"
+      - ".github/workflows/ci.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   reproduce:
     name: GCC ${{ matrix.gcc }} reproducer
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -33,49 +47,64 @@ jobs:
             exit 1
           fi
 
-      - name: Verify expected false positive
+      - name: Verify expected false positives
         shell: bash
         run: |
           set -euo pipefail
-          log=$(mktemp)
-          trap 'rm -f "$log"' EXIT
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
 
-          status=0
-          docker run --rm --platform linux/amd64 \
-            -e LC_ALL=C \
-            -v "$PWD:/src:ro" \
-            -w /src \
-            "$GCC_IMAGE" \
-            g++ \
-              -std=c++23 \
-              -O2 \
-              -Wall \
-              -Wextra \
-              -Werror \
-              -c test.cpp \
-              -o /tmp/test.o \
-              > "$log" 2>&1 || status=$?
+          # check FILE SUBSCRIPT: FILE must fail to compile with an
+          # -Werror=array-bounds= diagnostic for SUBSCRIPT at the guarded access.
+          check() {
+            local file=$1 subscript=$2
+            local log="$tmp/$file.log" status=0
 
-          cat "$log"
+            docker run --rm --platform linux/amd64 \
+              -e LC_ALL=C \
+              -v "$PWD:/src:ro" \
+              -w /src \
+              "$GCC_IMAGE" \
+              g++ \
+                -std=c++23 \
+                -O2 \
+                -Wall \
+                -Wextra \
+                -Werror \
+                -c "$file" \
+                -o /tmp/test.o \
+                > "$log" 2>&1 || status=$?
 
-          if [[ $status -eq 0 ]]; then
-            echo "::error::GCC $GCC_VERSION no longer reproduces the expected false positive; investigate."
-            exit 1
-          fi
+            echo "::group::$file (exit status $status)"
+            cat "$log"
+            echo "::endgroup::"
 
-          if [[ $status -ne 1 ]]; then
-            echo "::error::Unexpected compilation or Docker exit status: $status"
-            exit 1
-          fi
+            if [[ $status -eq 0 ]]; then
+              echo "::error file=$file::GCC $GCC_VERSION no longer reproduces the expected false positive in $file; investigate."
+              return 1
+            fi
 
-          if ! grep -Eq "test\.cpp:[0-9]+:[0-9]+: error: array subscript 3 is outside array bounds.*\[-Werror=array-bounds=\]" "$log"; then
-            echo "::error::Compilation failed, but the expected array-bounds diagnostic was not found."
-            exit 1
-          fi
+            if [[ $status -ne 1 ]]; then
+              echo "::error file=$file::Unexpected compilation or Docker exit status for $file: $status"
+              return 1
+            fi
 
-          if ! grep -Fq "return values[index].first;" "$log"; then
-            echo "::error::The expected guarded access was not found in the diagnostic."
-            exit 1
-          fi
+            if ! grep -Eq "^${file//./\\.}:[0-9]+:[0-9]+: error: array subscript $subscript is outside array bounds of .*\[-Werror=array-bounds=\]" "$log"; then
+              echo "::error file=$file::Compilation of $file failed, but the expected array-bounds diagnostic was not found."
+              return 1
+            fi
 
-          echo "Confirmed: GCC $GCC_VERSION reproduced the expected false positive."
+            if ! grep -Fq "return values[index].first;" "$log"; then
+              echo "::error file=$file::The expected guarded access was not found in the diagnostic for $file."
+              return 1
+            fi
+
+            echo "Confirmed: GCC $GCC_VERSION reproduced the expected false positive in $file."
+          }
+
+          failed=0
+          # Odd element count: masked by libstdc++ allocate_at_least on GCC 17 trunk.
+          check test.cpp 3 || failed=1
+          # Even element count: still diagnosed on GCC 17 trunk.
+          check test_even.cpp 10 || failed=1
+          exit "$failed"

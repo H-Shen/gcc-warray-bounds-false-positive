@@ -1,0 +1,20 @@
+diff --git a/libstdc++-v3/include/bits/stl_vector.h b/libstdc++-v3/include/bits/stl_vector.h
+index 73fee5c07a1..9852346c20e 100644
+--- a/libstdc++-v3/include/bits/stl_vector.h
++++ b/libstdc++-v3/include/bits/stl_vector.h
+@@ -2055,9 +2055,12 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
+ 	  pointer __start = __r.__ptr;
+ 	  this->_M_impl._M_start = this->_M_impl._M_finish = __start;
+ 	  this->_M_impl._M_end_of_storage = __start + __r.__count;
+-	  this->_M_impl._M_finish
+-	      = std::__uninitialized_copy_a(_GLIBCXX_MOVE(__first), __last,
+-					    __start, _M_get_Tp_allocator());
++	  std::__uninitialized_copy_a(_GLIBCXX_MOVE(__first), __last,
++				      __start, _M_get_Tp_allocator());
++	  // __n is the length of [__first, __last).  Use it rather than the
++	  // returned pointer so the optimizer can see size() == __n
++	  // immediately (PR tree-optimization/110620).
++	  this->_M_impl._M_finish = __start + __n;
+ 	}
+ 
+       // Called by the first initialize_dispatch above and by the
